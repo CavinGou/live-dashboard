@@ -2,6 +2,17 @@ import type { DashboardSettings, DashboardSettingsResponse } from "./dashboard-s
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "";
 
+export interface PerformanceSnapshot {
+  cpu_percent: number | null;
+  memory_percent: number | null;
+  memory_used_bytes: number | null;
+  memory_total_bytes: number | null;
+  gpu_percent: number | null;
+  gpu_memory_percent: number | null;
+  sampled_at: string;
+  received_at: string;
+}
+
 export interface DeviceState {
   device_id: string;
   device_name: string;
@@ -11,6 +22,7 @@ export interface DeviceState {
   display_title?: string;
   last_seen_at: string;
   is_online: number;
+  performance?: PerformanceSnapshot | null;
   extra?: {
     battery_percent?: number;
     battery_charging?: boolean;
@@ -90,6 +102,12 @@ export interface CurrentEventPayload {
   updated_at: string;
 }
 
+export interface PerformanceEventPayload {
+  version: number;
+  device_id: string;
+  performance: PerformanceSnapshot;
+}
+
 export async function fetchCurrent(signal?: AbortSignal, _options?: DashboardRequestOptions): Promise<CurrentResponse> {
   const res = await fetch(`${API_BASE}/api/current`, { signal });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -126,6 +144,16 @@ export async function fetchDashboardSettings(signal?: AbortSignal): Promise<Dash
   return res.json();
 }
 
+/**
+ * Remote wallpapers load through our own proxy: several image CDNs reject
+ * hotlinked requests, and browsers then drop the response (opaque response blocking).
+ */
+export function backgroundSrc(url: string): string {
+  if (!url) return "";
+  if (url.startsWith("data:") || url.startsWith("blob:")) return url;
+  return `${API_BASE}/api/app-background?url=${encodeURIComponent(url)}`;
+}
+
 export async function putDashboardSettings(
   settings: DashboardSettings,
   token: string,
@@ -152,6 +180,7 @@ export function subscribeCurrentEvents(
   onChange: (event: CurrentEventPayload) => void,
   onConnectionChange?: (connected: boolean) => void,
   onSettingsChange?: () => void,
+  onPerformanceChange?: (event: PerformanceEventPayload) => void,
 ): () => void {
   if (typeof EventSource === "undefined") {
     onConnectionChange?.(false);
@@ -189,7 +218,17 @@ export function subscribeCurrentEvents(
     }
   };
 
+  const handlePerformance = (event: MessageEvent<string>) => {
+    markConnected();
+    try {
+      onPerformanceChange?.(JSON.parse(event.data) as PerformanceEventPayload);
+    } catch {
+      // Ignore malformed event payloads and keep the stream alive.
+    }
+  };
+
   source.addEventListener("current", handleCurrent as EventListener);
+  source.addEventListener("performance", handlePerformance as EventListener);
   source.addEventListener("settings", () => onSettingsChange?.());
   source.addEventListener("ready", markConnected);
   source.addEventListener("open", markConnected);

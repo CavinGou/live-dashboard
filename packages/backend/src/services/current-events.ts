@@ -1,3 +1,5 @@
+import type { PerformanceSnapshot } from "../types";
+
 const encoder = new TextEncoder();
 const clients = new Set<EventClient>();
 const MAX_CLIENTS = 1_000;
@@ -21,6 +23,18 @@ export function publishCurrentUpdate(reason: string): void {
     version: eventVersion,
     reason,
     updated_at: new Date().toISOString(),
+  });
+}
+
+export function publishPerformanceUpdate(
+  deviceId: string,
+  performance: PerformanceSnapshot,
+): void {
+  eventVersion += 1;
+  broadcastEvent("performance", {
+    version: eventVersion,
+    device_id: deviceId,
+    performance,
   });
 }
 

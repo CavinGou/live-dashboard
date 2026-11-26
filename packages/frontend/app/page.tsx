@@ -17,7 +17,10 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock3,
+  Cpu,
+  Gauge,
   LayoutList,
+  MemoryStick,
   Plus,
   Radio,
   SlidersHorizontal,
@@ -31,6 +34,7 @@ import {
   fetchBackground,
   fetchConfig,
   fetchDashboardSettings,
+  backgroundSrc,
   putDashboardSettings,
   type BackgroundResponse,
   type SiteConfig,
@@ -100,6 +104,46 @@ function fmtTime(t?: string) {
   return isNaN(d.getTime()) ? "--:--" : d.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
 }
 
+function fmtBytes(bytes?: number | null): string {
+  if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes < 0) return "--";
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+  return `${Math.max(0, Math.round(bytes / 1024 ** 2))} MB`;
+}
+
+function PerformanceMetric({
+  icon,
+  label,
+  value,
+  detail,
+}: {
+  icon: ReactNode;
+  label: string;
+  value?: number | null;
+  detail?: string;
+}) {
+  const available = typeof value === "number" && Number.isFinite(value);
+  const percent =
+    typeof value === "number" && Number.isFinite(value)
+      ? Math.max(0, Math.min(100, value))
+      : 0;
+
+  return (
+    <div className={`performance-metric ${available ? "" : "is-unavailable"}`}>
+      <div className="performance-metric-head">
+        <span className="performance-metric-icon">{icon}</span>
+        <span className="performance-metric-label">{label}</span>
+        <strong className="performance-metric-value">
+          {available ? `${Math.round(percent)}%` : "--"}
+        </strong>
+      </div>
+      <div className="performance-bar" aria-hidden="true">
+        <span style={{ width: `${percent}%` }} />
+      </div>
+      <span className="performance-metric-detail">{detail || (available ? "实时" : "不可用")}</span>
+    </div>
+  );
+}
+
 function MusicCover({ src }: { src: string }) {
   const [failed, setFailed] = useState(false);
 
@@ -112,6 +156,29 @@ function MusicCover({ src }: { src: string }) {
   return (
     <img
       className="music-cover"
+      src={src}
+      alt=""
+      loading="lazy"
+      decoding="async"
+      referrerPolicy="no-referrer"
+      draggable={false}
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
+function AppThumbnail({ src }: { src: string }) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
+
+  if (failed) return <Plus size={16} />;
+
+  return (
+    <img
+      className="settings-app-image"
       src={src}
       alt=""
       loading="lazy"
@@ -287,6 +354,7 @@ export default function Home() {
   );
   const focusedDeviceId = focusedDevice?.device_id ?? null;
   const music = focusedDevice?.extra?.music;
+  const performance = focusedDevice?.performance;
   const [background, setBackground] = useState<BackgroundResponse | null>(null);
 
   useEffect(() => {
@@ -301,17 +369,18 @@ export default function Home() {
     }
 
     if (customUrl) {
+      const resolved = backgroundSrc(customUrl);
       const controller = new AbortController();
       void (async () => {
         try {
-          await preloadImage(customUrl, controller.signal);
+          await preloadImage(resolved, controller.signal);
         } catch {
           // Keep the previous wallpaper when the custom image cannot load.
         }
         if (controller.signal.aborted) return;
         setBackground({
           source: "custom",
-          url: customUrl,
+          url: resolved,
           device_id: deviceId,
           app_id: focusedDevice?.app_id ?? "",
           app_name: focusedDevice?.app_name ?? "",
@@ -684,6 +753,35 @@ export default function Home() {
                         </div>
                       </div>
                     )}
+
+                    <div className="performance-strip" aria-label="电脑性能">
+                      <PerformanceMetric
+                        icon={<Cpu size={14} />}
+                        label="CPU"
+                        value={performance?.cpu_percent}
+                      />
+                      <PerformanceMetric
+                        icon={<MemoryStick size={14} />}
+                        label="RAM"
+                        value={performance?.memory_percent}
+                        detail={
+                          performance?.memory_used_bytes != null &&
+                          performance.memory_total_bytes != null
+                            ? `${fmtBytes(performance.memory_used_bytes)} / ${fmtBytes(performance.memory_total_bytes)}`
+                            : undefined
+                        }
+                      />
+                      <PerformanceMetric
+                        icon={<Gauge size={14} />}
+                        label="GPU"
+                        value={performance?.gpu_percent}
+                        detail={
+                          performance?.gpu_memory_percent != null
+                            ? `显存 ${Math.round(performance.gpu_memory_percent)}%`
+                            : undefined
+                        }
+                      />
+                    </div>
                   </div>
                 ) : (
                   <div className="presence-offline">
@@ -909,9 +1007,8 @@ export default function Home() {
                         >
                           <span
                             className="settings-app-thumb"
-                            style={image ? { backgroundImage: `url(${JSON.stringify(image)})` } : undefined}
                           >
-                            {!image && <Plus size={16} />}
+                            {image ? <AppThumbnail src={backgroundSrc(image)} /> : <Plus size={16} />}
                             {app.current && <span className="settings-app-badge">活跃</span>}
                           </span>
                           <span className="settings-app-name">{app.name}</span>

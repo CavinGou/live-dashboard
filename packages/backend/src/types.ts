@@ -21,6 +21,17 @@ export interface ReportPayload {
   };
 }
 
+export interface PerformanceSnapshot {
+  cpu_percent: number | null;
+  memory_percent: number | null;
+  memory_used_bytes: number | null;
+  memory_total_bytes: number | null;
+  gpu_percent: number | null;
+  gpu_memory_percent: number | null;
+  sampled_at: string;
+  received_at: string;
+}
+
 export interface ActivityRecord {
   id: number;
   device_id: string;

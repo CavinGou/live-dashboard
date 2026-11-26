@@ -1,12 +1,15 @@
-import { getAllDeviceStates, getRecentActivities } from "../db";
+import { getAllDevicePerformance, getAllDeviceStates, getRecentActivities } from "../db";
 import { localTimestamp } from "../services/local-time";
-import type { DeviceState, ActivityRecord } from "../types";
+import type { DeviceState, ActivityRecord, PerformanceSnapshot } from "../types";
 import { visitors } from "../services/visitors";
 import { resolveAppMeta } from "../services/app-mapper";
 import { isConfiguredDeviceId } from "../middleware/auth";
 
 // Prepare records for public API: strip window_title, parse extra JSON
-function preparePublicDevices(devices: DeviceState[]) {
+function preparePublicDevices(
+  devices: DeviceState[],
+  performanceByDevice: Map<string, PerformanceSnapshot>,
+) {
   return devices.map(({ window_title, extra, ...rest }) => {
     let parsedExtra: Record<string, unknown> = {};
     try {
@@ -22,6 +25,7 @@ function preparePublicDevices(devices: DeviceState[]) {
       app_name: appName,
       status_text: statusText,
       extra: parsedExtra,
+      performance: performanceByDevice.get(rest.device_id) ?? null,
     };
   });
 }
@@ -51,9 +55,15 @@ export function handleCurrent(clientIp: string, userAgent?: string): Response {
   const recentActivities = (getRecentActivities.all() as ActivityRecord[]).filter((activity) =>
     isConfiguredDeviceId(activity.device_id)
   );
+  const performanceByDevice = new Map<string, PerformanceSnapshot>();
+  for (const performance of getAllDevicePerformance.all() as (PerformanceSnapshot & {
+    device_id: string;
+  })[]) {
+    performanceByDevice.set(performance.device_id, performance);
+  }
 
   return Response.json({
-    devices: preparePublicDevices(devices),
+    devices: preparePublicDevices(devices, performanceByDevice),
     recent_activities: stripWindowTitle(recentActivities),
     server_time: localTimestamp(),
     viewer_count: visitors.getCount(),

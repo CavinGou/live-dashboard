@@ -2,6 +2,7 @@ import { resolve, normalize, relative, sep } from "node:path";
 import { realpathSync } from "node:fs";
 import { realpath as realpathAsync } from "node:fs/promises";
 import { handleReport } from "./routes/report";
+import { handlePerformance } from "./routes/performance";
 import { handleCurrent } from "./routes/current";
 import { handleTimeline } from "./routes/timeline";
 import { handleHealth } from "./routes/health";
@@ -13,6 +14,7 @@ import { handleConfig } from "./routes/config";
 import { handleProxy } from "./routes/proxy";
 import { handleBackground } from "./routes/background";
 import { handleSettingsGet, handleSettingsPut } from "./routes/settings";
+import { handleAppBackground } from "./routes/app-background";
 import { handleCurrentEvents } from "./services/current-events";
 import { injectSiteConfig } from "./services/site-config";
 import { cleanupUnconfiguredDeviceData, migrateLegacyTimestamps } from "./db";
@@ -28,10 +30,13 @@ migrateLegacyTimestamps();
 if (configuredDeviceIds.length > 0) {
   const cleaned = cleanupUnconfiguredDeviceData(configuredDeviceIds);
   const totalCleaned =
-    cleaned.deviceStatesDeleted + cleaned.activitiesDeleted + cleaned.healthRecordsDeleted;
+    cleaned.deviceStatesDeleted +
+    cleaned.performanceDeleted +
+    cleaned.activitiesDeleted +
+    cleaned.healthRecordsDeleted;
   if (totalCleaned > 0) {
     console.log(
-      `[cleanup] Removed stale records: device_states=${cleaned.deviceStatesDeleted}, activities=${cleaned.activitiesDeleted}, health_records=${cleaned.healthRecordsDeleted}`
+      `[cleanup] Removed stale records: device_states=${cleaned.deviceStatesDeleted}, performance=${cleaned.performanceDeleted}, activities=${cleaned.activitiesDeleted}, health_records=${cleaned.healthRecordsDeleted}`
     );
   }
 }
@@ -89,6 +94,8 @@ const server = Bun.serve({
     try {
       if (pathname === "/api/report" && req.method === "POST") {
         response = await handleReport(req);
+      } else if (pathname === "/api/performance" && req.method === "POST") {
+        response = await handlePerformance(req);
       } else if (pathname === "/api/events" && req.method === "GET") {
         // Bun closes idle HTTP connections after 10s by default, before our 15s
         // heartbeat can fire. SSE connections must live until the client leaves.
@@ -125,6 +132,8 @@ const server = Bun.serve({
         response = handleSettingsGet();
       } else if (pathname === "/api/settings" && req.method === "PUT") {
         response = await handleSettingsPut(req);
+      } else if (pathname === "/api/app-background" && req.method === "GET") {
+        response = await handleAppBackground(url);
       } else if (pathname === "/api/proxy" && req.method === "GET") {
         response = await handleProxy(url);
       } else if (!pathname.startsWith("/api/")) {

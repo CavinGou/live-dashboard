@@ -87,6 +87,22 @@ if (!columnExists("device_states", "extra")) {
   db.run("ALTER TABLE device_states ADD COLUMN extra TEXT DEFAULT '{}'");
 }
 
+// ── Latest device performance snapshot ──
+
+db.run(`
+  CREATE TABLE IF NOT EXISTS device_performance (
+    device_id TEXT PRIMARY KEY,
+    cpu_percent REAL,
+    memory_percent REAL,
+    memory_used_bytes INTEGER,
+    memory_total_bytes INTEGER,
+    gpu_percent REAL,
+    gpu_memory_percent REAL,
+    sampled_at TEXT NOT NULL,
+    received_at TEXT NOT NULL
+  )
+`);
+
 // ── Health records table ──
 
 db.run(`
@@ -177,6 +193,34 @@ export const getAllDeviceStates = db.prepare(`
 
 export const getDeviceStateById = db.prepare(`
   SELECT * FROM device_states WHERE device_id = ? LIMIT 1
+`);
+
+export const upsertDevicePerformance = db.prepare(`
+  INSERT INTO device_performance (
+    device_id,
+    cpu_percent,
+    memory_percent,
+    memory_used_bytes,
+    memory_total_bytes,
+    gpu_percent,
+    gpu_memory_percent,
+    sampled_at,
+    received_at
+  )
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  ON CONFLICT(device_id) DO UPDATE SET
+    cpu_percent = excluded.cpu_percent,
+    memory_percent = excluded.memory_percent,
+    memory_used_bytes = excluded.memory_used_bytes,
+    memory_total_bytes = excluded.memory_total_bytes,
+    gpu_percent = excluded.gpu_percent,
+    gpu_memory_percent = excluded.gpu_memory_percent,
+    sampled_at = excluded.sampled_at,
+    received_at = excluded.received_at
+`);
+
+export const getAllDevicePerformance = db.prepare(`
+  SELECT * FROM device_performance
 `);
 
 export const getRecentActivities = db.prepare(`
@@ -323,12 +367,14 @@ export function canReportHealth(deviceId: string): boolean {
 
 export function cleanupUnconfiguredDeviceData(allowedDeviceIds: string[]): {
   deviceStatesDeleted: number;
+  performanceDeleted: number;
   activitiesDeleted: number;
   healthRecordsDeleted: number;
 } {
   if (allowedDeviceIds.length === 0) {
     return {
       deviceStatesDeleted: 0,
+      performanceDeleted: 0,
       activitiesDeleted: 0,
       healthRecordsDeleted: 0,
     };
@@ -339,6 +385,9 @@ export function cleanupUnconfiguredDeviceData(allowedDeviceIds: string[]): {
   const deleteDeviceStates = db.prepare(
     `DELETE FROM device_states WHERE device_id NOT IN (${placeholders})`
   );
+  const deletePerformance = db.prepare(
+    `DELETE FROM device_performance WHERE device_id NOT IN (${placeholders})`
+  );
   const deleteActivities = db.prepare(
     `DELETE FROM activities WHERE device_id NOT IN (${placeholders})`
   );
@@ -348,9 +397,10 @@ export function cleanupUnconfiguredDeviceData(allowedDeviceIds: string[]): {
 
   const tx = db.transaction((ids: string[]) => {
     const deviceStatesDeleted = deleteDeviceStates.run(...ids).changes;
+    const performanceDeleted = deletePerformance.run(...ids).changes;
     const activitiesDeleted = deleteActivities.run(...ids).changes;
     const healthRecordsDeleted = deleteHealthRecords.run(...ids).changes;
-    return { deviceStatesDeleted, activitiesDeleted, healthRecordsDeleted };
+    return { deviceStatesDeleted, performanceDeleted, activitiesDeleted, healthRecordsDeleted };
   });
 
   return tx(allowedDeviceIds);

@@ -7,6 +7,7 @@ import {
   subscribeCurrentEvents,
   type DashboardRequestOptions,
   type CurrentResponse,
+  type PerformanceEventPayload,
   type TimelineResponse,
 } from "@/lib/api";
 
@@ -100,6 +101,19 @@ export function useDashboard(dashboardId?: string, onSettingsChange?: () => void
       eventRefreshTimer = window.setTimeout(loadCurrent, 60);
     };
 
+    const applyPerformanceUpdate = (event: PerformanceEventPayload) => {
+      setCurrent((previous) => {
+        if (!previous) return previous;
+        let matched = false;
+        const devices = previous.devices.map((device) => {
+          if (device.device_id !== event.device_id) return device;
+          matched = true;
+          return { ...device, performance: event.performance };
+        });
+        return matched ? { ...previous, devices } : previous;
+      });
+    };
+
     const unsubscribeEvents = subscribeCurrentEvents(
       refreshFromEvent,
       (connected) => {
@@ -110,6 +124,7 @@ export function useDashboard(dashboardId?: string, onSettingsChange?: () => void
         scheduleCurrentPoll();
       },
       () => settingsChangeRef.current?.(),
+      applyPerformanceUpdate,
     );
 
     setLoading(true);

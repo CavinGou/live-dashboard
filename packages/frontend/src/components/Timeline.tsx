@@ -348,13 +348,20 @@ function DeviceTimeline({
                       const isSelected =
                         selectedBar?.segment.started_at === segment.started_at &&
                         selectedBar.appName === lane.appName;
+                      const cornerClass = mode === "timeline"
+                        ? " gantt-bar-rounded"
+                        : `${segmentIndex === 0 ? " gantt-bar-merged-start" : ""}${
+                            segmentIndex === lane.activities.length - 1
+                              ? " gantt-bar-merged-end"
+                              : ""
+                          }`;
                       const label = `${lane.appName}，${formatTime(segment.started_at)}到${segment.ended_at ? formatTime(segment.ended_at) : "现在"}，${formatDuration(durationMinutes)}`;
 
                       return (
                         <button
                           key={`${segment.started_at}-${segmentIndex}`}
                           type="button"
-                          className={`gantt-bar${isSelected ? " gantt-bar-selected" : ""}`}
+                          className={`gantt-bar${cornerClass}${isSelected ? " gantt-bar-selected" : ""}`}
                           style={{
                             left: `${left}%`,
                             width: `${width}%`,
