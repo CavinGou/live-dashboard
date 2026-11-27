@@ -712,11 +712,6 @@ export default function Home() {
               <div className="panel-content activity-panel">
                 {focusedDevice?.is_online === 1 ? (
                   <div className="presence-content">
-                    <div className="status-line">
-                      <span className="status-dot" />
-                      此刻在线
-                    </div>
-
                     <div className="hero-block">
                       <div className="hero-app-row">
                         {focusedDevice.extra?.app_icon && (

@@ -662,47 +662,6 @@ button {
   flex-direction: column;
 }
 
-.status-line {
-  display: inline-flex;
-  width: fit-content;
-  align-items: center;
-  gap: 7px;
-  margin-bottom: 22px;
-  padding: 6px 10px;
-  border: 1px solid rgba(24, 167, 101, 0.2);
-  border-radius: 999px;
-  color: var(--green);
-  background: var(--green-soft);
-  font-size: 10px;
-  font-weight: 650;
-  letter-spacing: 0.08em;
-}
-
-.status-dot {
-  position: relative;
-  width: 7px;
-  height: 7px;
-  flex-shrink: 0;
-  border-radius: 50%;
-  background: var(--green);
-  box-shadow: 0 0 0 3px rgba(24, 167, 101, 0.12);
-}
-
-.status-dot::after {
-  content: "";
-  position: absolute;
-  inset: -4px;
-  border: 1px solid var(--green);
-  border-radius: inherit;
-  opacity: 0;
-  animation: status-pulse 2.4s ease-out infinite;
-}
-
-@keyframes status-pulse {
-  0% { transform: scale(0.7); opacity: 0.5; }
-  70%, 100% { transform: scale(1.7); opacity: 0; }
-}
-
 .hero-block {
   margin-bottom: 24px;
 }
