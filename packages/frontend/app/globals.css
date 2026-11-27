@@ -1185,6 +1185,7 @@ button {
   overflow-y: auto;
   padding-right: 5px;
   border-radius: 18px 18px 0 0;
+  clip-path: inset(0 round 18px 18px 0 0);
   overscroll-behavior: contain;
 }
 
@@ -1428,17 +1429,17 @@ button {
 }
 
 .gantt-bar-rounded {
-  border-radius: 5px;
+  border-radius: 8px;
 }
 
 .gantt-bar-merged-start {
-  border-top-left-radius: 5px;
-  border-bottom-left-radius: 5px;
+  border-top-left-radius: 8px;
+  border-bottom-left-radius: 8px;
 }
 
 .gantt-bar-merged-end {
-  border-top-right-radius: 5px;
-  border-bottom-right-radius: 5px;
+  border-top-right-radius: 8px;
+  border-bottom-right-radius: 8px;
 }
 
 .gantt-bar-layer {
@@ -2019,6 +2020,7 @@ button {
 
   .tl-scroll {
     border-radius: 14px 14px 0 0;
+    clip-path: inset(0 round 14px 14px 0 0);
   }
 
   .gantt-axis-label {
