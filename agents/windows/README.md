@@ -21,7 +21,8 @@
      "token": "你的设备密钥",
      "interval_seconds": 5,
      "heartbeat_seconds": 60,
-     "idle_threshold_seconds": 300
+     "idle_threshold_seconds": 300,
+     "report_performance": true
    }
    ```
 3. 运行：
@@ -50,6 +51,7 @@
 | `interval_seconds` | 上报间隔（秒） | `5` |
 | `heartbeat_seconds` | AFK 时心跳间隔（秒） | `60` |
 | `idle_threshold_seconds` | 无操作多久后进入 AFK 模式（秒） | `300` |
+| `report_performance` | 每 5 秒上报 CPU、内存和可用的 GPU 指标 | `true` |
 
 ## 功能
 
@@ -76,6 +78,12 @@
 
 笔记本自动上报电池电量和充电状态，台式机不显示（正常行为）。
 
+### 性能上报
+
+Agent 每 5 秒向 `/api/performance` 上报 CPU、内存和 GPU 使用率，仪表盘中的电脑性能卡片无需额外启用。CPU 和内存始终可采集；GPU 使用率通过 Windows GPU Engine 性能计数器读取，NVIDIA、AMD、Intel 显卡均可使用。系统未提供 GPU 计数器或显卡驱动不支持时，仅 GPU 显示“不可用”，不会影响其他指标。
+
+如不希望上报性能数据，可在托盘“设置”中关闭“上报 CPU / 内存 / GPU”，或把 `report_performance` 设为 `false`。
+
 ### AFK 检测
 
 无键鼠输入超过阈值（默认 300 秒）后进入 AFK 模式，切换为低频心跳上报。
@@ -95,5 +103,6 @@
 - **Win32 API**: 前台窗口检测、空闲时间、全屏检测
 - **pystray + Pillow**: 系统托盘图标和菜单
 - **pycaw**: Windows Core Audio API，检测活跃音频会话
-- **psutil**: 电池信息
+- **psutil**: 电池、CPU、内存信息
+- **Windows PDH**: GPU 使用率
 - **tkinter**: 设置对话框（Python 内置）

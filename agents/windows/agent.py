@@ -10,7 +10,9 @@ import ipaddress
 import json
 import logging
 import logging.handlers
+import math
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -21,6 +23,11 @@ from pathlib import Path
 
 import psutil
 import requests
+
+try:
+    import win32pdh
+except ImportError:  # Optional at import time; CPU/RAM still work without pywin32.
+    win32pdh = None
 
 if getattr(sys, "frozen", False):
     base_dir = Path(sys.executable).parent
@@ -404,6 +411,94 @@ def get_battery_extra() -> dict:
         return {}
 
 
+class PerformanceSampler:
+    """Collect CPU, memory and Windows GPU utilization metrics."""
+
+    GPU_COUNTER = "Utilization Percentage"
+
+    def __init__(self) -> None:
+        # Prime the CPU counter so the first reported sample is not always zero.
+        psutil.cpu_percent(interval=None)
+        self._gpu_query = None
+        self._gpu_counter = None
+        self._open_gpu_query()
+
+    def _open_gpu_query(self) -> None:
+        if win32pdh is None:
+            log.debug("GPU metrics unavailable: pywin32 is not installed")
+            return
+        query = None
+        try:
+            query = win32pdh.OpenQuery()
+            path = win32pdh.MakeCounterPath(
+                (None, "GPU Engine", "*", None, 0, self.GPU_COUNTER)
+            )
+            counter = win32pdh.AddEnglishCounter(query, path)
+            win32pdh.CollectQueryData(query)
+            self._gpu_query = query
+            self._gpu_counter = counter
+        except Exception as e:
+            if query is not None:
+                try:
+                    win32pdh.CloseQuery(query)
+                except Exception:
+                    pass
+            log.debug("GPU metrics unavailable: %s", e)
+
+    def _close_gpu_query(self) -> None:
+        if self._gpu_query is None or win32pdh is None:
+            return
+        try:
+            win32pdh.CloseQuery(self._gpu_query)
+        except Exception:
+            pass
+        self._gpu_query = None
+        self._gpu_counter = None
+
+    def _sample_gpu_percent(self) -> float | None:
+        if self._gpu_query is None or self._gpu_counter is None:
+            return None
+        try:
+            win32pdh.CollectQueryData(self._gpu_query)
+            samples = win32pdh.GetFormattedCounterArray(
+                self._gpu_counter, win32pdh.PDH_FMT_DOUBLE
+            )
+        except Exception as e:
+            log.debug("GPU sample failed: %s", e)
+            self._close_gpu_query()
+            self._open_gpu_query()
+            return None
+
+        engine_usage: dict[str, float] = {}
+        for instance, value in samples.items():
+            if not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+                continue
+            # Every process appears separately. Group processes on the same engine,
+            # then take the busiest engine as overall GPU utilization.
+            engine = re.sub(r"^pid_\d+_", "", instance, count=1)
+            engine_usage[engine] = engine_usage.get(engine, 0.0) + float(value)
+
+        if not engine_usage:
+            return None
+        return round(min(100.0, max(engine_usage.values())), 1)
+
+    def sample(self) -> dict:
+        memory = psutil.virtual_memory()
+        return {
+            "cpu_percent": round(psutil.cpu_percent(interval=None), 1),
+            "memory_percent": round(float(memory.percent), 1),
+            "memory_used_bytes": int(memory.used),
+            "memory_total_bytes": int(memory.total),
+            "gpu_percent": self._sample_gpu_percent(),
+            "timestamp": datetime.now(timezone.utc).isoformat(
+                timespec="milliseconds"
+            ).replace("+00:00", "Z"),
+        }
+
+    def close(self) -> None:
+        self._close_gpu_query()
+
+
 def format_report_target(app_id: str, window_title: str) -> str:
     """Return a shared display string for tray current item and report logs."""
     app = (app_id or "").strip() or "unknown"
@@ -424,6 +519,7 @@ _DEFAULT_CFG = {
     "interval_seconds": 5,
     "heartbeat_seconds": 60,
     "idle_threshold_seconds": 300,
+    "report_performance": True,
     "enable_log": False,
 }
 
@@ -448,6 +544,15 @@ def load_config() -> dict:
 
     enable_log = cfg.get("enable_log", _DEFAULT_CFG["enable_log"])
     cfg["enable_log"] = enable_log if isinstance(enable_log, bool) else _DEFAULT_CFG["enable_log"]
+
+    report_performance = cfg.get(
+        "report_performance", _DEFAULT_CFG["report_performance"]
+    )
+    cfg["report_performance"] = (
+        report_performance
+        if isinstance(report_performance, bool)
+        else _DEFAULT_CFG["report_performance"]
+    )
 
     for key, default, lo, hi in [
         ("interval_seconds", 5, 1, 300),
@@ -662,9 +767,14 @@ def show_settings_dialog(current_config: dict | None = None) -> dict | None:
     idle_var = tk.IntVar(value=cfg.get("idle_threshold_seconds", 300))
     ttk.Spinbox(frame, textvariable=idle_var, from_=30, to=3600, width=10).grid(row=4, column=1, sticky="w", pady=6, padx=(8, 0))
 
+    perf_var = tk.BooleanVar(value=cfg.get("report_performance", True))
+    ttk.Checkbutton(frame, text="上报 CPU / 内存 / GPU（每 5 秒）", variable=perf_var).grid(
+        row=5, column=0, columnspan=2, sticky="w", pady=6
+    )
+
     log_var = tk.BooleanVar(value=cfg.get("enable_log", False))
     ttk.Checkbutton(frame, text="开启日志文件 (保留 2 天)", variable=log_var).grid(
-        row=5, column=0, columnspan=2, sticky="w", pady=6
+        row=6, column=0, columnspan=2, sticky="w", pady=6
     )
 
     def on_save():
@@ -674,6 +784,7 @@ def show_settings_dialog(current_config: dict | None = None) -> dict | None:
             "interval_seconds": interval_var.get(),
             "heartbeat_seconds": heartbeat_var.get(),
             "idle_threshold_seconds": idle_var.get(),
+            "report_performance": perf_var.get(),
             "enable_log": log_var.get(),
         }
         err = validate_config(new_cfg)
@@ -687,7 +798,7 @@ def show_settings_dialog(current_config: dict | None = None) -> dict | None:
             messagebox.showerror("保存失败", "无法写入 config.json", parent=root)
 
     btn_frame = ttk.Frame(frame)
-    btn_frame.grid(row=6, column=0, columnspan=2, pady=16)
+    btn_frame.grid(row=7, column=0, columnspan=2, pady=16)
     ttk.Button(btn_frame, text="保存", command=on_save).pack(side="left", padx=12)
     ttk.Button(btn_frame, text="取消", command=root.destroy).pack(side="left", padx=12)
 
@@ -716,9 +827,15 @@ class Reporter:
 
     def __init__(self, server_url: str, token: str):
         self.endpoint = server_url.rstrip("/") + "/api/report"
+        self.performance_endpoint = server_url.rstrip("/") + "/api/performance"
         self.token = token
         self.session = requests.Session()
         self.session.headers.update({
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {token}",
+        })
+        self.performance_session = requests.Session()
+        self.performance_session.headers.update({
             "Content-Type": "application/json",
             "Authorization": f"Bearer {token}",
         })
@@ -759,6 +876,23 @@ class Reporter:
             self._pause_until = time.monotonic() + self.PAUSE_DURATION
             self._consecutive_failures = 0
             self._current_backoff = 0
+        return False
+
+    def send_performance(self, snapshot: dict) -> bool:
+        """Send a performance snapshot without affecting activity-report backoff."""
+        try:
+            resp = self.performance_session.post(
+                self.performance_endpoint, json=snapshot, timeout=5
+            )
+            if 200 <= resp.status_code < 300:
+                return True
+            log.debug(
+                "Performance server %d: %s",
+                resp.status_code,
+                resp.text[:200],
+            )
+        except requests.RequestException as e:
+            log.debug("Performance request failed: %s", e)
         return False
 
     @property
@@ -1015,6 +1149,26 @@ def _monitor_loop(cfg: dict, reporter: Reporter, tray: TrayAgent | None) -> None
     log.info("Monitor stopped")
 
 
+def _performance_loop(reporter: Reporter) -> None:
+    """Report resource usage independently so AFK/activity errors cannot stop it."""
+    interval = 5
+    sampler = PerformanceSampler()
+    log.info("Performance reporting enabled — interval=%ds", interval)
+    try:
+        # GPU counters need a short baseline interval after the first collection.
+        if shutdown_event.wait(1):
+            return
+        while not shutdown_event.is_set():
+            try:
+                reporter.send_performance(sampler.sample())
+            except Exception as e:
+                log.debug("Performance collection failed: %s", e)
+            shutdown_event.wait(interval)
+    finally:
+        sampler.close()
+        log.info("Performance reporting stopped")
+
+
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
@@ -1055,6 +1209,13 @@ def main() -> None:
         except Exception as e:
             log.warning("Tray init failed: %s", e)
 
+        performance_thread = None
+        if cfg.get("report_performance", True):
+            performance_thread = threading.Thread(
+                target=_performance_loop, args=(reporter,), daemon=True
+            )
+            performance_thread.start()
+
         if tray:
             monitor = threading.Thread(
                 target=_monitor_loop, args=(cfg, reporter, tray), daemon=True
@@ -1063,6 +1224,8 @@ def main() -> None:
             tray.run()  # Blocks until quit or settings
             shutdown_event.set()
             monitor.join(timeout=5)
+            if performance_thread:
+                performance_thread.join(timeout=7)
 
             if tray.settings_requested:
                 shutdown_event.clear()
@@ -1076,7 +1239,7 @@ def main() -> None:
             try:
                 _monitor_loop(cfg, reporter, None)
             except KeyboardInterrupt:
-                pass
+                shutdown_event.set()
             break
 
     log.info("Agent stopped")
